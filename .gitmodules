@@ -69,3 +69,7 @@
 	path = src/implementations/vintasend-liquidjs
 	url = git@github.com:vintasoftware/vintasend-liquidjs.git
 	branch = main
+[submodule "src/implementations/vintasend-ts-aws-ses"]
+	path = src/implementations/vintasend-ts-aws-ses
+	url = git@github.com:vintasoftware/vintasend-ts-aws-ses.git
+	branch = main
