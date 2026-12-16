@@ -50,6 +50,7 @@ import {
   buildWaves
 } from './utils/workspace-packages.js';
 import { LOCKFILE, isNotYetPublishedError, readLockfileDrift } from './utils/lockfile-sync.js';
+import { npmInstallEnv } from './utils/npm-env.js';
 
 /** How many times to run `npm install --package-lock-only` while npm catches up with a wave. */
 const LOCKFILE_SYNC_ATTEMPTS = 5;
@@ -271,11 +272,13 @@ function parseArgs(argv) {
  * Run a command, capturing output. Never throws: callers inspect `success`.
  * @param {string} command
  * @param {string} cwd
+ * @param {NodeJS.ProcessEnv} [env]
  */
-function tryRun(command, cwd = rootDir) {
+function tryRun(command, cwd = rootDir, env = process.env) {
   try {
     const output = execSync(command, {
       cwd,
+      env,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe']
     });
@@ -593,7 +596,7 @@ async function syncLockfile(pkg, options) {
   const command =
     `npm install --package-lock-only --ignore-scripts --no-audit --no-fund --registry=${shellQuote(options.registry)}`;
   for (let attempt = 1; ; attempt++) {
-    const result = tryRun(command, pkg.dir);
+    const result = tryRun(command, pkg.dir, npmInstallEnv());
     if (result.success) break;
 
     const output = `${result.stderr}\n${result.output}`.trim();

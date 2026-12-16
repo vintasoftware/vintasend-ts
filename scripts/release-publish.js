@@ -9,6 +9,7 @@ import { execSync } from 'node:child_process';
 import { readPackageJson, getPackageName } from './utils/package-updater.js';
 import { buildPackage, testPackage, publishPackage } from './utils/publisher.js';
 import { stageFiles, commit } from './utils/git-handler.js';
+import { npmInstallEnv } from './utils/npm-env.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -218,7 +219,7 @@ async function main() {
       // Install dependencies (to get the newly published vintasend)
       logInfo('Installing dependencies...');
       try {
-        execSync('npm install', { cwd: pkg.dir, stdio: 'inherit' });
+        execSync('npm install', { cwd: pkg.dir, env: npmInstallEnv(), stdio: 'inherit' });
         logSuccess('Dependencies installed');
       } catch (error) {
         logError(`Failed to install dependencies for ${pkg.name}: ${error.message}`);

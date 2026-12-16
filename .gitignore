@@ -56,3 +56,8 @@ yarn.lock
 
 # Release automation state
 .release-state.json
+
+# The implementation template is never released, so its lockfile would only go
+# stale. Its own .gitignore must not ignore package-lock.json: packages
+# generated from it commit theirs.
+src/implementations/vintasend-implementation-template/package-lock.json
