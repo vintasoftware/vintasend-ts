@@ -1,5 +1,24 @@
 # Changelog
 
+# Version 1.0.0
+
+The first stable release. It is 1.0.0-alpha16 promoted, with no API, schema or behaviour change
+in any existing package, plus one new adapter. Every package moves to this version and npm now
+serves it under `latest` instead of `alpha`. Pin it exactly: `"vintasend": "1.0.0"`, no `^`.
+
+Upgrading from an earlier alpha: apply each alpha's notes below in order. 1.0.0-alpha15 has a
+schema change for `vintasend-prisma`.
+
+## `vintasend-aws-ses` (new)
+
+* **`AwsSesNotificationAdapter`**, an `EMAIL` adapter that delivers through the Amazon SES v2
+  `SendEmail` API, with attachments sent as SES attachments. Key `aws-ses`.
+* Config: `fromEmail`, optional `fromName` (non-ASCII names are RFC 2047 encoded),
+  `replyToAddresses`, `configurationSetName`, and either a `sesClient` or `sesClientConfig`.
+  Credentials come from the AWS SDK default provider chain; the adapter takes no keys.
+* Logs the SES `MessageId` on success and only the error name and HTTP status on failure, since
+  SES error messages can quote recipient addresses.
+
 # Version 1.0.0-alpha16
 
 Moving notifications in batches without reading each one. Every package moves to this version,
