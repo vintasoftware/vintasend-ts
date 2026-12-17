@@ -1174,11 +1174,12 @@ describe('NotificationService', () => {
       const newNotification = { ...mockNotification, id: '456' };
       mockBackend.persistNotification.mockResolvedValue(newNotification);
 
-      vi.spyOn(service, 'send').mockResolvedValue();
-
       await service.resendNotification('123');
 
-      expect(service.send).toHaveBeenCalledWith(newNotification);
+      // `resendNotification` starts the send without awaiting it.
+      await vi.waitFor(() =>
+        expect(mockAdapter.send).toHaveBeenCalledWith(newNotification, newContext),
+      );
     });
 
     it('should not include gitCommitSha in resend payload (system-managed field)', async () => {

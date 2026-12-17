@@ -19,11 +19,9 @@ export interface ContextGenerator<
    * that context cleaned again.
    *
    * When this method is defined:
-   * - `resendNotification` without `useStoredContextIfAvailable` no longer persists the freshly
-   *   generated context on the new notification: the context is generated again at send time and
-   *   only the cleaned version is stored.
-   * - a send that fails in `delayedSend` stores no context, so `requeueNotification` generates it
-   *   again instead of sending the cleaned one.
+   * - `resendNotification` persists no context on the new notification. It hands the context it
+   *   generated (or the stored one, with `useStoredContextIfAvailable`) to the send directly, so
+   *   only the cleaned version is ever stored.
    * - the stored context is the cleaned one, so `resendNotification(id, true)` sends that cleaned
    *   context. Resend without `useStoredContextIfAvailable` to render with fresh, complete data.
    * - if this method throws, the error is logged and no context is stored for that notification.
