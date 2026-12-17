@@ -1,5 +1,43 @@
 # Changelog
 
+# Version 1.0.2
+
+Two fixes in `vintasend-prisma`. Every other package moves to this version with no change. Pin it
+exactly: `"vintasend": "1.0.2"`, no `^`.
+
+## `vintasend-prisma`
+
+* **Notifications with attachments can be created again on Prisma 7.**
+  `persistNotification` and `persistOneOffNotification` failed whenever the input had
+  attachments, with `TypeError: Cannot read properties of undefined (reading '_engineConfig')`:
+  the backend called the client's `$transaction` detached from the client, and Prisma 7's
+  implementation reads `this`. It is now called on the client, plain or from `$extends`.
+  Notifications without attachments were not affected.
+* **Notifications read back from the database carry their attachments.** Only `getNotification`,
+  `repinNotification`, `requeueNotification` and creation read the attachments relation; every
+  other method returned `attachments` undefined. The worst case was the send path:
+  `sendPendingNotifications` gets its notifications from `getPendingNotifications`, so a
+  scheduled email went out without its files. Every method that returns notifications now reads
+  them the same way: the pending, future, one-off, in-app unread and paged reads,
+  `filterNotifications`, `persistNotificationUpdate`, `persistOneOffNotificationUpdate`,
+  `markAsSent`, `markAsFailed` and `markAsRead`. `filterNotificationVersions` still selects only
+  `id`, `notificationVersion` and `updatedAt`.
+* Without an attachment manager `attachments` stays undefined, as before; the relation is still
+  read, as `getNotification` always did.
+* **`schema.prisma.example` matches the backend again.** It lacked the `tenant`,
+  `requestedTemplateVersion` and `usedTemplateVersion` columns, so a client generated from it
+  rejected every notification write. It named the attachment file column `storageMetadata`,
+  while the backend writes `storageIdentifiers`. And its datasource `url` is not accepted by
+  Prisma 7. If your schema came from the old example, add the three nullable columns (and the
+  `tenant` index). To keep your existing `storageMetadata` column and its data, map the field
+  instead of renaming anything: `storageIdentifiers Json @default("{}") @map("storageMetadata")`.
+  Upgrading from the old example is then purely additive: three nullable columns and one index.
+  The README quick start now builds the client the Prisma 7 way, with a driver adapter.
+* The tests now also run against a real Prisma 7 client on PostgreSQL (PGlite), on the models in
+  `schema.prisma.example` (a test fails if the two drift apart). One of them reads a notification
+  with an attachment through every method that returns notifications. The test files typecheck,
+  through a new `npm run typecheck`, and CI now runs it along with lint.
+
 # Version 1.0.1
 
 One new package. Every other package moves to this version with no change. Pin it exactly:
