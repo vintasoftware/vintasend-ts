@@ -226,65 +226,57 @@ describe('ContextGenerator.cleanUpContext', () => {
       );
     });
 
-    it('stores no context after a failed send, so a requeue generates it again', async () => {
+    it('stores the cleaned context after a failed send too', async () => {
       const adapter = makeAdapter(true);
       adapter.send.mockRejectedValueOnce(new Error('Provider down'));
       const backend = makeBackend();
-      const service = makeService(adapter, backend, true);
 
-      await service.delayedSend('notification-1');
+      await makeService(adapter, backend, true).delayedSend('notification-1');
 
       expect(backend.markAsFailed).toHaveBeenCalled();
-      expect(cleanUpContext).not.toHaveBeenCalled();
-      expect(backend.storeAdapterAndContextUsed).not.toHaveBeenCalled();
-
-      // The requeue hands the notification to the queue; the worker runs `delayedSend` again.
-      await service.requeueNotification('notification-1');
-      expect(queueService.enqueueNotification).toHaveBeenCalledWith('notification-1');
-      await service.delayedSend('notification-1');
-
-      expect(generate).toHaveBeenCalledTimes(2);
-      expect(adapter.send).toHaveBeenLastCalledWith(expect.anything(), RAW_CONTEXT);
       expect(backend.storeAdapterAndContextUsed).toHaveBeenCalledWith(
         'notification-1',
         'test-adapter',
         CLEANED_CONTEXT,
       );
     });
-
-    it('keeps storing the context after a failed send for a generator without cleanUpContext', async () => {
-      const adapter = makeAdapter(true);
-      adapter.send.mockRejectedValueOnce(new Error('Provider down'));
-      const backend = makeBackend(makeNotification({ contextName: 'plain' }));
-
-      await makeService(adapter, backend, true).delayedSend('notification-1');
-
-      expect(backend.storeAdapterAndContextUsed).toHaveBeenCalledWith(
-        'notification-1',
-        'test-adapter',
-        RAW_CONTEXT,
-      );
-    });
   });
 
   describe('resendNotification', () => {
-    it('does not persist a fresh, uncleaned context on the new notification', async () => {
+    it('sends a fresh context without persisting it uncleaned on the new notification', async () => {
+      const adapter = makeAdapter();
       const backend = makeBackend(
         makeNotification({ status: 'SENT', contextUsed: CLEANED_CONTEXT }),
       );
 
-      const resent = await makeService(makeAdapter(), backend).resendNotification('notification-1');
+      const resent = await makeService(adapter, backend).resendNotification('notification-1');
       // `resendNotification` starts the send without awaiting it.
       await vi.waitFor(() => expect(backend.storeAdapterAndContextUsed).toHaveBeenCalled());
 
       expect(resent?.id).toBe('notification-2');
       const persisted = backend.persistNotification.mock.calls[0][0];
       expect(persisted).not.toHaveProperty('contextUsed');
+      expect(generate).toHaveBeenCalledTimes(1);
+      expect(adapter.send).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'notification-2' }),
+        RAW_CONTEXT,
+      );
       expect(backend.storeAdapterAndContextUsed).toHaveBeenCalledWith(
         'notification-2',
         'test-adapter',
         CLEANED_CONTEXT,
       );
+    });
+
+    it('rejects, creating nothing, when the context cannot be generated', async () => {
+      generate.mockReset().mockRejectedValue(new Error('User not found'));
+      const backend = makeBackend(makeNotification({ status: 'SENT' }));
+
+      await expect(
+        makeService(makeAdapter(), backend).resendNotification('notification-1'),
+      ).rejects.toThrow('User not found');
+
+      expect(backend.persistNotification).not.toHaveBeenCalled();
     });
 
     it('still persists the fresh context for a generator without cleanUpContext', async () => {

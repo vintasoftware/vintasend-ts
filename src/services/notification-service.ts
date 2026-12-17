@@ -957,6 +957,17 @@ export class VintaSend<
   }
 
   async send(notification: AnyDatabaseNotification<Config>): Promise<void> {
+    return this.sendNotification(notification);
+  }
+
+  /**
+   * `send`, with `contextToSend` (when given) used instead of the notification's stored or
+   * generated context. `resendNotification` passes the context it generated but did not persist.
+   */
+  private async sendNotification(
+    notification: AnyDatabaseNotification<Config>,
+    contextToSend?: JsonObject,
+  ): Promise<void> {
     const notificationWithExecutionGitCommitSha =
       await this.resolveAndPersistGitCommitShaForExecution(notification);
 
@@ -1004,7 +1015,9 @@ export class VintaSend<
       }
 
       let context: JsonObject | null = null;
-      if (notificationWithExecutionGitCommitSha.contextUsed) {
+      if (contextToSend) {
+        context = contextToSend;
+      } else if (notificationWithExecutionGitCommitSha.contextUsed) {
         context = notificationWithExecutionGitCommitSha.contextUsed;
       } else {
         try {
@@ -1084,37 +1097,11 @@ export class VintaSend<
         );
       }
 
-      const contextToStore = await this.getContextToStore(
+      await this.storeAdapterAndContextUsed(
         notificationWithExecutionGitCommitSha,
+        adapter.key ?? 'unknown',
         context ?? {},
       );
-      if (contextToStore !== null) {
-        try {
-          await this.executeMultiBackendWrite(
-            'storeAdapterAndContextUsed',
-            async (backend) => {
-              return backend.storeAdapterAndContextUsed(
-                notificationWithExecutionGitCommitSha.id,
-                adapter.key ?? 'unknown',
-                contextToStore,
-              );
-            },
-            async (backend, primaryResult) => {
-              await backend.storeAdapterAndContextUsed(
-                notificationWithExecutionGitCommitSha.id,
-                adapter.key ?? 'unknown',
-                contextToStore,
-                this.replicaWriteOptions(primaryResult),
-              );
-            },
-            notificationWithExecutionGitCommitSha.id,
-          );
-        } catch (storeContextError) {
-          this.logger.error(
-            log`Error storing adapter and context for notification ${logId(notificationWithExecutionGitCommitSha.id)}: ${logError(storeContextError)}`,
-          );
-        }
-      }
 
       // Outside every try above on purpose: those handle real delivery outcomes, while recording
       // which template version rendered the notification is audit metadata, and it keeps its own
@@ -1384,46 +1371,67 @@ export class VintaSend<
   }
 
   /**
-   * Whether the context generator for `contextName` defines `cleanUpContext`, meaning the context
-   * stored as `contextUsed` is a cleaned version and cannot be used to send again.
+   * The `cleanUpContext` of the context generator for `contextName`, bound to it, or `undefined`
+   * when the generator does not define one. When it is defined, the context stored as
+   * `contextUsed` is a cleaned copy that cannot render the notification again.
    */
-  private contextGeneratorCleansUpContext(
+  private getCleanUpContext(
     contextName: string & keyof Config['ContextMap'],
-  ): boolean {
+  ): ContextGenerator['cleanUpContext'] {
     const contextGenerator = this.contextGeneratorsMap.getContextGenerator(contextName) as
       | ContextGenerator
       | undefined;
-    return typeof contextGenerator?.cleanUpContext === 'function';
+    return contextGenerator?.cleanUpContext?.bind(contextGenerator);
   }
 
   /**
-   * The context to store as the notification's `contextUsed`: the result of the context
-   * generator's `cleanUpContext`, or `context` itself when the generator does not define one.
+   * Store the adapter that sent the notification and the context it was sent with, cleaned by the
+   * context generator's `cleanUpContext` when it defines one.
    *
-   * Returns `null` when `cleanUpContext` throws. The error is logged and the caller must store no
-   * context: the raw one is never a fallback, as it may hold exactly what had to be removed.
+   * When `cleanUpContext` throws, the error is logged and nothing is stored: the raw context is
+   * never a fallback, as it may hold exactly what had to be removed.
    */
-  private async getContextToStore(
+  private async storeAdapterAndContextUsed(
     notification: AnyDatabaseNotification<Config>,
+    adapterKey: string,
     context: JsonObject,
-  ): Promise<JsonObject | null> {
-    const contextGenerator = this.contextGeneratorsMap.getContextGenerator(
-      notification.contextName,
-    ) as ContextGenerator | undefined;
-    if (typeof contextGenerator?.cleanUpContext !== 'function') {
-      return context;
+  ): Promise<void> {
+    let contextUsed = context;
+    const cleanUpContext = this.getCleanUpContext(notification.contextName);
+    if (cleanUpContext) {
+      try {
+        contextUsed = await cleanUpContext(
+          context,
+          notification.contextParameters as Parameters<ContextGenerator['generate']>[0],
+        );
+      } catch (cleanUpError) {
+        this.logger.error(
+          log`Error cleaning up context for notification ${logId(notification.id)}, so no context was stored: ${logError(cleanUpError)}`,
+        );
+        return;
+      }
     }
 
     try {
-      return await contextGenerator.cleanUpContext(
-        context,
-        notification.contextParameters as Parameters<ContextGenerator['generate']>[0],
+      await this.executeMultiBackendWrite(
+        'storeAdapterAndContextUsed',
+        async (backend) => {
+          return backend.storeAdapterAndContextUsed(notification.id, adapterKey, contextUsed);
+        },
+        async (backend, primaryResult) => {
+          await backend.storeAdapterAndContextUsed(
+            notification.id,
+            adapterKey,
+            contextUsed,
+            this.replicaWriteOptions(primaryResult),
+          );
+        },
+        notification.id,
       );
-    } catch (cleanUpError) {
+    } catch (storeContextError) {
       this.logger.error(
-        log`Error cleaning up context for notification ${logId(notification.id)}, so no context was stored: ${logError(cleanUpError)}`,
+        log`Error storing adapter and context for notification ${logId(notification.id)}: ${logError(storeContextError)}`,
       );
-      return null;
     }
   }
 
@@ -2257,35 +2265,26 @@ export class VintaSend<
       tenant: notification.tenant,
     };
 
-    let createdNotification: DatabaseNotification<Config>;
-    if (useStoredContextIfAvailable && notification.contextUsed) {
-      const notificationResendInput = {
-        ...notificationResendInputWithoutContext,
-        contextUsed: notification.contextUsed,
-      };
-      createdNotification = await this.backend.persistNotification(notificationResendInput);
-    } else if (this.contextGeneratorCleansUpContext(notification.contextName)) {
-      // Persisting the fresh context here would store it uncleaned until the send overwrites it,
-      // and forever if the send fails. Leaving it out makes `send` generate it and store only the
-      // cleaned version.
-      createdNotification = await this.backend.persistNotification(
-        notificationResendInputWithoutContext,
-      );
-    } else {
-      const notificationResendInput = {
-        ...notificationResendInputWithoutContext,
-        contextUsed: await this.getNotificationContext(
-          notification.contextName,
-          notification.contextParameters,
-        ),
-      };
-      createdNotification = await this.backend.persistNotification(notificationResendInput);
-    }
+    const context =
+      useStoredContextIfAvailable && notification.contextUsed
+        ? notification.contextUsed
+        : await this.getNotificationContext(
+            notification.contextName,
+            notification.contextParameters,
+          );
+
+    // A context generator with `cleanUpContext` must not have its raw context persisted, not even
+    // until the send stores the cleaned copy, and forever if the send fails. The context reaches
+    // the send in memory instead.
+    const notificationResendInput = this.getCleanUpContext(notification.contextName)
+      ? notificationResendInputWithoutContext
+      : { ...notificationResendInputWithoutContext, contextUsed: context };
+    const createdNotification = await this.backend.persistNotification(notificationResendInput);
 
     this.logger.info(
       log`Notification ${logId(createdNotification.id)} created for resending notification ${logId(notificationId)}`,
     );
-    this.send(createdNotification);
+    this.sendNotification(createdNotification, context);
     return createdNotification;
   }
 
@@ -2320,19 +2319,9 @@ export class VintaSend<
       notificationWithExecutionGitCommitSha.contextParameters,
     );
 
-    // With `cleanUpContext`, the stored context is a cleaned copy that cannot render the
-    // notification again, so a failed send stores none and a requeue generates it afresh.
-    const cleansUpContext = this.contextGeneratorCleansUpContext(
-      notificationWithExecutionGitCommitSha.contextName,
-    );
-
-    let lastAdapterKey = 'unknown';
     for (const adapter of enqueueNotificationsAdapters) {
-      lastAdapterKey = adapter.key ?? 'unknown';
-      let sent = false;
       try {
         const sendInput = await adapter.send(notificationWithExecutionGitCommitSha, context);
-        sent = true;
         await this.recordUsedTemplateVersion(notificationWithExecutionGitCommitSha, sendInput);
         try {
           await this.executeMultiBackendWrite(
@@ -2378,39 +2367,12 @@ export class VintaSend<
             log`Error marking notification ${logId(notificationWithExecutionGitCommitSha.id)} as failed: ${logError(markFailedError)}`,
           );
         }
-      } finally {
-        const contextToStore =
-          sent || !cleansUpContext
-            ? await this.getContextToStore(notificationWithExecutionGitCommitSha, context)
-            : null;
-        if (contextToStore !== null) {
-          try {
-            await this.executeMultiBackendWrite(
-              'storeAdapterAndContextUsed',
-              async (backend) => {
-                return backend.storeAdapterAndContextUsed(
-                  notificationWithExecutionGitCommitSha.id,
-                  lastAdapterKey,
-                  contextToStore,
-                );
-              },
-              async (backend, primaryResult) => {
-                await backend.storeAdapterAndContextUsed(
-                  notificationWithExecutionGitCommitSha.id,
-                  lastAdapterKey,
-                  contextToStore,
-                  this.replicaWriteOptions(primaryResult),
-                );
-              },
-              notificationWithExecutionGitCommitSha.id,
-            );
-          } catch (storeContextError) {
-            this.logger.error(
-              log`Error storing adapter and context for notification ${logId(notificationWithExecutionGitCommitSha.id)}: ${logError(storeContextError)}`,
-            );
-          }
-        }
       }
+      await this.storeAdapterAndContextUsed(
+        notificationWithExecutionGitCommitSha,
+        adapter.key ?? 'unknown',
+        context,
+      );
     }
   }
 

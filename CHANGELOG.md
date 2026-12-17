@@ -9,9 +9,8 @@
   it returns as `contextUsed` instead of the context the notification was sent with, so PII, PHI,
   one-time codes and other secrets can be dropped or masked. The adapter still gets the full
   context. If it throws, no context is stored and the error is logged by name only. For these
-  generators, `resendNotification` without `useStoredContextIfAvailable` no longer persists the
-  fresh context on the new notification (the send generates it), and a failed `delayedSend`
-  stores no context, so a requeue generates it again. Generators without the method behave as
+  generators, `resendNotification` no longer persists a context on the new notification: it hands
+  the context to the send directly. Generators without the method behave as
   before. See "Cleaning Up Stored Context" in the README.
 
 # Version 1.0.2

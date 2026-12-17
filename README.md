@@ -609,10 +609,8 @@ The adapter always gets the full context from `generate`; only the stored copy i
 * **If `cleanUpContext` throws, no context is stored** for that notification. The error is
   logged by name only, and the raw context is never stored as a fallback.
 * **The stored context can no longer render the notification**, so the service avoids reusing it:
-  * `resendNotification(id)` creates the new notification without a context, so it is generated
-    again at send time and only the cleaned version is stored.
-  * A send that fails in `delayedSend` stores no context, so `requeueNotification` generates it
-    again.
+  * `resendNotification` creates the new notification without a context and hands the context
+    to the send directly, so only the cleaned version is ever stored.
   * `resendNotification(id, true)` still sends the stored, cleaned context, since that is what it
     asks for. Leave `useStoredContextIfAvailable` off for generators that clean up their context.
 * Generators without `cleanUpContext` behave as before.
