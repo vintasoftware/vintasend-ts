@@ -73,3 +73,7 @@
 	path = src/implementations/vintasend-ts-aws-ses
 	url = git@github.com:vintasoftware/vintasend-ts-aws-ses.git
 	branch = main
+[submodule "src/implementations/vintasend-ts-prisma-template-manager"]
+	path = src/implementations/vintasend-ts-prisma-template-manager
+	url = git@github.com:vintasoftware/vintasend-ts-prisma-template-manager.git
+	branch = main
