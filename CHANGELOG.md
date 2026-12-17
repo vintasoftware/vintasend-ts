@@ -1,6 +1,9 @@
 # Changelog
 
-# Unreleased
+# Version 1.1.0
+
+A new, optional `ContextGenerator` method in `vintasend`. Every other package moves to this version
+with no change. Pin it exactly: `"vintasend": "1.1.0"`, no `^`.
 
 ## `vintasend`
 
