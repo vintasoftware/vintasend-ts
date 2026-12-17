@@ -51,6 +51,7 @@ import {
 } from './utils/workspace-packages.js';
 import { LOCKFILE, isNotYetPublishedError, readLockfileDrift } from './utils/lockfile-sync.js';
 import { npmInstallEnv } from './utils/npm-env.js';
+import { localTagCommit, remoteTagCommit } from './utils/tag-commits.js';
 
 /** How many times to run `npm install --package-lock-only` while npm catches up with a wave. */
 const LOCKFILE_SYNC_ATTEMPTS = 5;
@@ -785,11 +786,8 @@ function preflightPackage(pkg, options, mode = {}) {
     );
   }
 
-  const localTag = tryRun(`git rev-parse --quiet --verify refs/tags/${pkg.tag}`, pkg.dir);
-  pkg.localTagSha = localTag.success && localTag.output ? localTag.output : null;
-
-  const remoteTag = tryRun(`git ls-remote --tags origin refs/tags/${pkg.tag}`, pkg.dir);
-  pkg.remoteTagSha = remoteTag.success && remoteTag.output ? remoteTag.output.split(/\s+/)[0] : null;
+  pkg.localTagSha = localTagCommit(pkg.dir, pkg.tag);
+  pkg.remoteTagSha = remoteTagCommit(pkg.dir, pkg.tag);
 
   // A tag that already exists somewhere else is never fixable by committing:
   // the release version has already been used for a different commit.
