@@ -1,5 +1,23 @@
 # Changelog
 
+# Version 1.0.1
+
+One new package. Every other package moves to this version with no change. Pin it exactly:
+`"vintasend": "1.0.1"`, no `^`.
+
+## `vintasend-prisma-template-manager` (new)
+
+* **`PrismaTemplateManagerBackend`**, a `vintasend-managed-templates` backend that stores managed
+  templates in PostgreSQL through Prisma, next to the notifications `vintasend-prisma` keeps there.
+* Ships its models in `prisma/schema.prisma` (templates, tags, tag links, status history) for you
+  to copy into your schema. Keep the model, field and relation names; table and column maps are
+  yours to change.
+* Takes your own generated `PrismaClient`, including `$extends` clients, through a structural type,
+  so the package never imports a generated client.
+* Deleting a version is a soft delete, and version numbers are never reused. A write that
+  collides with a concurrent one on a unique key is retried as a whole transaction
+  (`transactionAttempts`, default 3).
+
 # Version 1.0.0
 
 The first stable release. It is 1.0.0-alpha16 promoted, with no API, schema or behaviour change
