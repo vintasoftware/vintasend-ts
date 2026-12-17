@@ -573,6 +573,50 @@ One-off notifications are stored in the same table as regular notifications usin
 - **Regular notifications**: Have `userId` set, `emailOrPhone` is null
 - **One-off notifications**: Have `emailOrPhone` set, `userId` is null
 
+## Cleaning Up Stored Context
+
+After a notification is sent, the service stores the context it was rendered with as the
+notification's `contextUsed`. That context often holds data you don't want to keep: names,
+addresses, health information, one-time codes, password reset tokens. A context generator can
+define an optional `cleanUpContext` method to choose what gets stored:
+
+```typescript
+import type { ContextGenerator } from 'vintasend';
+
+class EmailVerificationContextGenerator implements ContextGenerator<{ userId: number }> {
+  async generate({ userId }: { userId: number }) {
+    const user = await getUserById(userId); // example
+    return {
+      firstName: user.firstName,
+      verificationCode: await createVerificationCode(user), // example
+    };
+  }
+
+  // Called with the context that was sent and the notification's `contextParameters`.
+  // Whatever it returns is stored as `contextUsed`.
+  cleanUpContext(context: { firstName: string; verificationCode: string }) {
+    const { verificationCode: _secret, ...rest } = context;
+    return { ...rest, firstName: '[redacted]' };
+  }
+}
+```
+
+The adapter always gets the full context from `generate`; only the stored copy is cleaned.
+`cleanUpContext` can be sync or async.
+
+* **Return a new object and keep it idempotent.** A notification sent with a context that was
+  already cleaned (resent with its stored context, for example) has it cleaned again.
+* **If `cleanUpContext` throws, no context is stored** for that notification. The error is
+  logged by name only, and the raw context is never stored as a fallback.
+* **The stored context can no longer render the notification**, so the service avoids reusing it:
+  * `resendNotification(id)` creates the new notification without a context, so it is generated
+    again at send time and only the cleaned version is stored.
+  * A send that fails in `delayedSend` stores no context, so `requeueNotification` generates it
+    again.
+  * `resendNotification(id, true)` still sends the stored, cleaned context, since that is what it
+    asks for. Leave `useStoredContextIfAvailable` off for generators that clean up their context.
+* Generators without `cleanUpContext` behave as before.
+
 ## Git Commit SHA Tracking
 
 VintaSend can persist which source-code version executed each notification send/render flow.
@@ -1044,7 +1088,7 @@ notifications can be re-queued there.
 * **Requested template version**: Which version of its template a notification should render, when its renderer versions templates. Set by the caller or resolved at create time; absent means "whatever is current at send time". See [Template Version Pinning](#template-version-pinning).
 * **Used template version**: Which version actually rendered a notification, recorded by the service at send time from what the renderer reported. System-managed — a caller sets `requestedTemplateVersion` instead.
 * **Notification Context**: It's the data passed to the templates to render the notification correctly. It's generated when the notification is sent, not on creation time
-* **Context generator**: It's a class defined by the user context generator map with a context name. That class has a `generate` method that, when called, generates the data necessary to render its respective notification.
+* **Context generator**: It's a class defined by the user context generator map with a context name. That class has a `generate` method that, when called, generates the data necessary to render its respective notification. It can also define a `cleanUpContext` method to remove sensitive data from the context before it's stored. See [Cleaning Up Stored Context](#cleaning-up-stored-context).
 * **Context name**: The registered name of a context generator. It's stored in the notification so the context generator is called at the moment the notification will be sent.
 * **Context generators map**: It's an object defined by the user that maps context names to their respective context generators.
 * **Queue service**: Service for enqueueing notifications so they are sent by an external service.
